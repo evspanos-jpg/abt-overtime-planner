@@ -15,7 +15,7 @@ async function open(page, feed) {
   page.on("dialog", dialog => dialog.accept());
   await page.route("**/gcal/ics-pull**", route => {
     requests.push(route.request());
-    return route.fulfill({ contentType: "application/json", body: JSON.stringify({ events: feed.events }) });
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify(feed) });
   });
   await page.goto(APP);
   await page.evaluate(url => {
@@ -147,4 +147,26 @@ test("imported recurring series respects COUNT, alternate weeks and daylight sav
   await expect.poll(() => blocks(page)).toEqual([
     "2027-03-01 11 1 GISELLE", "2027-03-03 11 1 JEWELS", "2027-03-08 11 1 GISELLE", "2027-03-10 11 1 SYLVIA",
     "2027-03-15 11 1 JEWELS", "2027-03-17 11 1 JEWELS", "2027-03-29 11 1 JEWELS", "2027-03-31 11 1 JEWELS"]);
+});
+
+test("sync takes the whole Spanos rehearsal calendar, but only Spanos events from others", async ({ page }) => {
+  const other = { location: "Studio 5", description: "Staff: Jaffe" };
+  const events = [
+    ev("a", "02", "11:00", "12:00", { ...other, summary: "PETITE MORT" }),
+    ev("b", "03", "11:00", "12:00", { ...other, summary: "SWAN LAKE" }),
+    ev("c", "04", "11:00", "12:00", { ...other, summary: "GALA", description: "Status: Spanos arr. 2:30" }),
+    ev("d", "05", "11:00", "12:00", { ...other, summary: "Call evspanos@example.com" })
+  ];
+  const feed = { calendar: "Evangelos Spanos", events };
+  await open(page, feed);
+  for (const name of ["Evangelos Spanos", "evspanos@gmail.com", "ABT Music Calendar", undefined]) {
+    feed.calendar = name;
+    await sync(page);
+    expect(await blocks(page)).toEqual(["2027-02-04 11 1 GALA"]);
+  }
+  expect(await page.locator("#gcalSyncResult").textContent()).toContain('Skipped 3 events without "Spanos"');
+
+  feed.calendar = "Spanos Rehearsal schedule";
+  await sync(page);
+  expect(await blocks(page)).toHaveLength(4);
 });

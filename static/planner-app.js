@@ -4599,7 +4599,7 @@ async function gcalIcsPull(silent = false, range = false){
     updateGcalIcsLastSyncLabel()
 
     let result = applyGcalEvents(data.events || [],{
-        anchorDate,rangeStart,rangeEnd,feed:_gcalFeedTag(url)
+        anchorDate,rangeStart,rangeEnd,feed:_gcalFeedTag(url),calendar:data.calendar || ""
     })
     let count = (n,label)=> n+" "+label+(n === 1 ? "" : "s")
     let notes = []
@@ -4608,17 +4608,22 @@ async function gcalIcsPull(silent = false, range = false){
     if(result.removed) notes.push("Removed "+count(result.removed,"canceled rehearsal")+".")
     if(result.kept) notes.push("Kept your edits on "+count(result.kept,"rehearsal")+" that changed in the calendar — please check.")
 
+    // Say what was left out, so a missing rehearsal is never silent.
+    let skippedNote = !silent && result.skipped
+        ? ` Skipped ${count(result.skipped,"event")} without "${syncPersonName()}".`
+        : ""
+
     if(notes.length){
         if(!silent) setSaveStatus(result.added
             ? `Pulled ${count(result.added,"event")} from your calendar`
             : "Calendar changes synced")
-        _gcalShowResult(notes.join(" "))
+        _gcalShowResult(notes.join(" ") + skippedNote)
         if(result.moved || result.removed || result.kept) showAppToast(notes.join(" "))
     }else if(!silent){
-        setSaveStatus("iCal sync — no new ABT events found")
-        _gcalShowResult(rangeMode === "all"
+        setSaveStatus("iCal sync — no new events found")
+        _gcalShowResult((rangeMode === "all"
             ? "No new matching events in your calendar."
-            : `No new matching events in this ${scopeLabel}.`)
+            : `No new matching events in this ${scopeLabel}.`) + skippedNote)
     }
 }
 
@@ -4634,6 +4639,21 @@ function _gcalHash(text){
     return hash.toString(36)
 }
 
+// Whose rehearsals to sync: the last name in Overtime Form Details, else Spanos.
+function syncPersonName(){
+    return String(getFormProfile().lastName || "").trim() || "Spanos"
+}
+
+// Sync takes only this person's events. A rehearsal calendar carrying their name
+// ("Spanos Rehearsal schedule") is theirs in full, because its events rarely repeat
+// the name. In any other calendar the event itself has to mention them. The extra
+// "rehears/schedule" test keeps out a personal calendar that is just their name.
+function isPersonalSyncEvent(event,calendar){
+    let name = new RegExp("(^|[^\\p{L}\\p{N}])" + escapeRegExp(syncPersonName()) + "(?![\\p{L}\\p{N}])","iu")
+    if(name.test(calendar) && /rehears|schedule/i.test(calendar)) return true
+    return name.test([event.summary,event.location,event.description].filter(Boolean).join(" "))
+}
+
 function isCanceledTitle(title){
     return /^\s*(?:cancell?ed|reassigned)\b/i.test(String(title || ""))
 }
@@ -4641,8 +4661,8 @@ function isCanceledTitle(title){
 // Bring the planner in line with the feed for [rangeStart, rangeEnd).
 // A block the user hasn't touched follows the calendar (moved or removed). A
 // block whose time, date or title was edited here is always left alone.
-function applyGcalEvents(events,{anchorDate,rangeStart,rangeEnd,feed}){
-    let result = {added:0,moved:0,removed:0,kept:0}
+function applyGcalEvents(events,{anchorDate,rangeStart,rangeEnd,feed,calendar}){
+    let result = {added:0,moved:0,removed:0,kept:0,skipped:0}
 
     // Settle on-screen edits into monthEvents and work on that single dated copy.
     if(!selectedWeekStartKey) selectedWeekStartKey = dateKey(anchorDate)
@@ -4677,7 +4697,10 @@ function applyGcalEvents(events,{anchorDate,rangeStart,rangeEnd,feed}){
     let liveIds = new Set(live.map(event=>event.id))
 
     for(let event of live){
-        if(!isImportRelevantEvent(event.summary || "", event.location || "", event.description || "")) continue
+        if(!isPersonalSyncEvent(event,calendar)){
+            result.skipped++
+            continue
+        }
 
         let startDate = new Date(event.start.dateTime)
         let endDate   = new Date(event.end?.dateTime || event.start.dateTime)

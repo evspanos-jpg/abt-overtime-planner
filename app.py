@@ -11,7 +11,7 @@ import requests as http_requests
 from flask import Flask, Response, abort, jsonify, redirect, render_template, request, session, url_for
 
 from analyzer import simulate_schedule
-from ics_feed import parse_feed
+from ics_feed import calendar_name, parse_feed
 
 app = Flask(__name__, static_folder=None)
 
@@ -246,7 +246,10 @@ def gcal_ics_pull():
         text = _fetch_feed(url)
         if "BEGIN:VCALENDAR" not in text:
             return {"error": "That link did not return a calendar. Check the iCal URL."}, 502
-        return jsonify({"events": parse_feed(text, body.get("start"), body.get("end"))})
+        return jsonify({
+            "calendar": calendar_name(text),
+            "events": parse_feed(text, body.get("start"), body.get("end")),
+        })
     except FeedNotAllowed:
         return {"error": "Only Google, Outlook, or iCloud iCal URLs are supported"}, 400
     except http_requests.exceptions.Timeout:

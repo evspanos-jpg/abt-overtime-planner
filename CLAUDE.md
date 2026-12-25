@@ -70,7 +70,7 @@ Client-side overtime rules live in `static/overtime-rules.js` as a fallback (use
 ### Data Flow
 
 1. User edits a time block → `planner-app.js` computes OT in the browser (`applyDailyOvertime`) → earnings summary updates. `/simulate` runs the Python version of the rules and is not called by the UI, so keep the two in step.
-2. Calendar iCal: user pastes a public iCal URL (with an opt-in auto-sync toggle) → `/gcal/ics-pull` fetches + parses → matching events merged into local state by `applyGcalEvents`. Blocks the user has not edited follow the calendar when a rehearsal moves or is canceled; edited blocks are never overwritten.
+2. Calendar iCal: user pastes a public iCal URL (with an opt-in auto-sync toggle) → `/gcal/ics-pull` fetches + parses → matching events merged into local state by `applyGcalEvents`. Blocks the user has not edited follow the calendar when a rehearsal moves or is canceled; edited blocks are never overwritten. Sync takes only Spanos's events (`isPersonalSyncEvent`): the whole of a rehearsal calendar carrying the name, otherwise events that mention it. Keyword and ballet-title filters apply to file import only.
 3. State is auto-saved to `localStorage`; exportable as `.abt-planner.json`.
 
 ### Templates

@@ -92,6 +92,12 @@ def _read(text):
     return cal_tz, events
 
 
+def calendar_name(text):
+    """The feed's display name (X-WR-CALNAME), or an empty string."""
+    match = re.search(r"^X-WR-CALNAME[^:\n]*:(.*)$", re.sub(r"\r?\n[ \t]", "", text), re.M | re.I)
+    return _unescape(match.group(1)).strip() if match else ""
+
+
 def _parse_time(params, value):
     """Return a datetime (aware, or naive for floating times), or None if all-day."""
     value = value.strip()

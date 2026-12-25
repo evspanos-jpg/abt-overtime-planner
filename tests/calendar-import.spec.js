@@ -564,7 +564,7 @@ test("iCal URL pull imports ABT events, filters non-ABT, and deduplicates on re-
     {
       id: "abt-uid-1@google.com",
       summary: "ABT Rehearsal",
-      location: "", description: "",
+      location: "", description: "Pianist: Spanos",
       start: { dateTime: "2026-06-15T09:00:00", timeZone: "" },
       end:   { dateTime: "2026-06-15T11:00:00", timeZone: "" }
     },

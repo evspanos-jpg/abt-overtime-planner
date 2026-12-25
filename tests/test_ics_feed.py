@@ -105,10 +105,11 @@ def test_secret_url_is_refused_in_query_string(client):
 
 
 def test_pull_decodes_utf8_without_charset(client, monkeypatch):
-    body = cal("UID:u\nDTSTART:20270210T150000Z\nSUMMARY:La Bayad\u00e8re").encode()
+    body = cal("UID:u\nDTSTART:20270210T150000Z\nSUMMARY:La Bayad\u00e8re", head="X-WR-CALNAME:Spanos Rehea\r\n rsal schedule \r\n").encode()
     monkeypatch.setattr(planner.http_requests, "get", lambda *a, **k: FakeResponse(body))
     data = client.post("/gcal/ics-pull", json={"url": SECRET, "start": FEB[0], "end": FEB[1]}).json
     assert data["events"][0]["summary"] == "La Bayad\u00e8re"
+    assert data["calendar"] == "Spanos Rehearsal schedule"
 
 
 def test_redirect_to_unlisted_host_is_blocked(client, monkeypatch):
