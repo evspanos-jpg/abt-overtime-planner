@@ -53,7 +53,7 @@ No linting is configured. No build step — frontend is plain HTML/CSS/JS served
 Flask serves the SPA and exposes a small REST API:
 
 - `POST /simulate` — core overtime calculation. Accepts schedule blocks, runs `analyzer.py:simulate_schedule()` against rules from `static/overtime-rules.json`, returns `{pay, type, hours}`.
-- `GET /gcal/ics-pull` — calendar sync: fetches a public iCal/ICS URL server-side (host allow-list: Google/Outlook/iCloud), parses the ICS, returns events. This is the only calendar path (Google OAuth was removed).
+- `POST /gcal/ics-pull` — calendar sync: JSON body `{url, start, end}`. Fetches the iCal/ICS URL server-side (host allow-list: Google/Outlook/iCloud, re-checked on redirects), parses and expands it in `ics_feed.py`, returns events. The URL is a secret: never put it in a query string or a log line. This is the only calendar path (Google OAuth was removed).
 - `GET|POST /login`, `GET /logout` — optional password gate.
 
 `overtime_rules.py` loads `static/overtime-rules.json` with `@lru_cache`. `analyzer.py` implements the calculation algorithm (continuous span rules, daily tier thresholds, exceptions).

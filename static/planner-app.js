@@ -259,6 +259,22 @@ function snapHours(h){
     return Math.round(h/SNAP)*SNAP
 }
 
+// Store times to the exact minute. Rounding to two decimals turned some 5-minute
+// breaks into 0.09h, which missed the worked-break limit and changed the OT pay.
+// Older saved values (e.g. 10.08) land back on the right minute.
+function roundToMinute(hours){
+    return Math.round((Number(hours) || 0) * 60) / 60
+}
+
+// Calendar identity carried with a synced block: the event id, plus what the
+// feed said at the last sync ("<feed>#<date|start|dur|title|details>").
+function gcalMeta(block){
+    return {
+        ...(block?.gcalId && {gcalId:block.gcalId}),
+        ...(block?.gcalSync && {gcalSync:block.gcalSync})
+    }
+}
+
 function hoursToPixels(hours){
     return (hours/HOURS)*timelineHeight()
 }
@@ -413,8 +429,8 @@ function calculateOvertimeSummaryWithConfig(schedule,ruleConfig={}){
             // Example: 1 + 0.5 + 0.5 + 0.5 + 0.5 + 1 + 1 = 5h total, so 2h OT.
             // Explicit exceptions are stored in static/overtime-rules.json.
             extraRegularAllowance = continuousSpanExtraRegularAllowance(previousDuration,gap,duration,exceptions)
-            if(gap >= base.continuousResetBreakHours) continuousHours = 0
-            if(gap >= base.dailyResetBreakHours) dailyHours = 0
+            if(gap >= base.continuousResetBreakHours - 0.0001) continuousHours = 0
+            if(gap >= base.dailyResetBreakHours - 0.0001) dailyHours = 0
         }
 
         let continuousBefore = continuousHours
@@ -977,7 +993,8 @@ function getBlockData(el){
         day: el.dataset.day || currentDay,
         title: el.dataset.title || "Block",
         location: el.dataset.location || "",
-        description: el.dataset.description || ""
+        description: el.dataset.description || "",
+        ...gcalMeta(el.dataset)
     }
 }
 
@@ -1113,13 +1130,18 @@ function cloneEventsMap(eventsMap){
 }
 
 function snapshotWeekFromDom(){
+    // Only the visible days exist in the DOM (one on a phone's day view); take the
+    // rest from weekData, or Undo would wipe every day that isn't on screen.
+    let visibleDays = new Set(TIMELINE_VIEWS.includes(plannerView) ? visibleTimelineDays() : [])
     return DAY_ORDER.reduce((snapshot,day)=>{
-        snapshot[day] = getSchedule(day).map(block=>({
+        let schedule = visibleDays.has(day) ? getSchedule(day) : (weekData[day] || [])
+        snapshot[day] = schedule.map(block=>({
             start:block.start,
             dur:block.dur,
             title:block.title,
             location:block.location,
-            description:block.description
+            description:block.description,
+            ...gcalMeta(block)
         }))
         return snapshot
     }, emptyWeekData())
@@ -1315,7 +1337,7 @@ function createBlock(y,h,details={}){
     el.dataset.title=details.title || "Block"
     el.dataset.location=details.location || ""
     el.dataset.description=details.description || ""
-    if(details.gcalId) el.dataset.gcalId=details.gcalId
+    Object.assign(el.dataset,gcalMeta(details))
     el.style.height=h+"px"
     el.style.transform=`translateY(${y}px)`
 
@@ -1662,7 +1684,11 @@ function copySelectedBlock(){
         return
     }
 
-    blockClipboard = blocks.map(getBlockData)
+    // A pasted copy is a new block, so it must not carry the calendar identity.
+    blockClipboard = blocks.map(el=>{
+        let {gcalId,gcalSync,...copy} = getBlockData(el)
+        return copy
+    })
 }
 
 function cutSelectedBlock(){
@@ -1828,7 +1854,7 @@ function setDurationInputValue(value){
     if(![...input.options].some(option=>option.value === rounded)){
         let option = document.createElement("option")
         option.value = rounded
-        option.innerText = value+" hours"
+        option.innerText = rounded+" hours"
         input.appendChild(option)
     }
 
@@ -1872,8 +1898,8 @@ function saveEditedBlock(){
     editingBlock.dataset.location = document.getElementById("blockLocationInput").value.trim()
     editingBlock.dataset.description = document.getElementById("blockDescriptionInput").value.trim()
     editingBlock.dataset.day = day
-    editingBlock.dataset.start = String(Math.round(start * 100) / 100)
-    editingBlock.dataset.dur = String(Math.round(dur * 100) / 100)
+    editingBlock.dataset.start = String(roundToMinute(start))
+    editingBlock.dataset.dur = String(roundToMinute(dur))
 
     let y = hoursToPixels(start - START_HOUR)
     let h = hoursToPixels(dur)
@@ -1895,7 +1921,8 @@ function saveEditedBlock(){
             dur:movedBlock.dur,
             title:movedBlock.title,
             location:movedBlock.location,
-            description:movedBlock.description
+            description:movedBlock.description,
+            ...gcalMeta(movedBlock)
         }].sort((a,b)=>a.start-b.start)
         currentDay = day
         clearSelection()
@@ -1952,7 +1979,7 @@ function saveAllDays(options={}){
             title:b.title,
             location:b.location,
             description:b.description,
-            ...(b.gcalId && {gcalId:b.gcalId})
+            ...gcalMeta(b)
         }))
     })
 
@@ -3354,7 +3381,7 @@ function updateMobileNav(){
     document.querySelectorAll("[data-mobile-nav]").forEach(button=>{
         let nav = button.dataset.mobileNav
         if(nav === "week"){
-            let label = button.querySelector("span:last-child")
+            let label = button.querySelector(":scope > span:last-child")
             if(label) label.textContent = isPhoneLayout() ? "3 Day" : "Week"
         }
         let actionsOpen = document.body.classList.contains("mobile-actions-open")
@@ -3671,13 +3698,13 @@ function getSchedule(dayKey=null){
                 : (h/height)*HOURS
 
             return {
-                start:Math.round(start*100)/100,
-                dur:Math.round(dur*100)/100,
+                start:roundToMinute(start),
+                dur:roundToMinute(dur),
                 day:e.dataset.day || currentDay,
                 title:e.dataset.title || "Block",
                 location:e.dataset.location || "",
                 description:e.dataset.description || "",
-                gcalId:e.dataset.gcalId || "",
+                ...gcalMeta(e.dataset),
                 el:e
             }
         })
@@ -3692,7 +3719,8 @@ function storedSchedule(day){
             day,
             title:block.title || "Block",
             location:block.location || "",
-            description:block.description || ""
+            description:block.description || "",
+            ...gcalMeta(block)
         }))
         .sort((a,b)=>a.start-b.start)
 }
@@ -3846,7 +3874,8 @@ function update(options={}){
                 dur:b.dur,
                 title:b.title,
                 location:b.location,
-                description:b.description
+                description:b.description,
+                ...gcalMeta(b)
             }))
         }
 
@@ -4575,6 +4604,7 @@ function stopGcalIcsAutoSync(){
 async function gcalIcsAutoSyncTick(reason){
     if(!gcalIcsAutoSyncEnabled()) return
     if(gcalIcsAutoSyncing) return
+    if(editingBlock) return   // a sync redraws the blocks and would drop the open edit
     if(typeof navigator !== "undefined" && navigator.onLine === false) return
     if(document.visibilityState === "hidden") return
     // Refocus/open triggers are throttled so tab-flipping can't spam the server.
@@ -4633,9 +4663,12 @@ async function gcalIcsPull(silent = false, range = false){
     if(!silent) setSaveStatus("Fetching "+scopeLabel+" iCal events…")
     let resp
     try{
-        resp = await fetch(
-            `/gcal/ics-pull?url=${encodeURIComponent(url)}&start=${encodeURIComponent(rangeStart.toISOString())}&end=${encodeURIComponent(rangeEnd.toISOString())}`
-        )
+        // POST keeps the secret calendar address out of URLs, and so out of server logs.
+        resp = await fetch("/gcal/ics-pull",{
+            method:"POST",
+            headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({url,start:rangeStart.toISOString(),end:rangeEnd.toISOString()})
+        })
     }catch(e){
         if(!silent){ setSaveStatus("iCal fetch failed"); _gcalShowResult("Network error — could not reach server.", true) }
         return
@@ -4655,66 +4688,173 @@ async function gcalIcsPull(silent = false, range = false){
     try{ localStorage.setItem(GCAL_ICS_LAST_SYNC_KEY, new Date().toISOString()) }catch(e){}
     updateGcalIcsLastSyncLabel()
 
-    let events = data.events || []
-    let existingIds = _gcalExistingIds()
-    let existingSignatures = _gcalExistingSignatures(anchorDate)
-    let added = 0
+    let result = applyGcalEvents(data.events || [],{
+        anchorDate,rangeStart,rangeEnd,feed:_gcalFeedTag(url)
+    })
+    let count = (n,label)=> n+" "+label+(n === 1 ? "" : "s")
+    let notes = []
+    if(result.added) notes.push("Added "+count(result.added,"new block")+".")
+    if(result.moved) notes.push("Updated "+count(result.moved,"changed rehearsal")+".")
+    if(result.removed) notes.push("Removed "+count(result.removed,"canceled rehearsal")+".")
+    if(result.kept) notes.push("Kept your edits on "+count(result.kept,"rehearsal")+" that changed in the calendar — please check.")
 
-    let weekStart = anchorDate
-    let weekEnd   = addDays(weekStart, 7)
-
-    for(let event of events){
-        if(!event.start?.dateTime) continue
-        if(!isImportRelevantEvent(event.summary || "", event.location || "", event.description || "")) continue
-        // Skip events already present by calendar UID (re-syncing the same feed).
-        if(event.id && existingIds.has(event.id)) continue
-
-        let startDate  = new Date(event.start.dateTime)
-        let endDate    = new Date(event.end?.dateTime || event.start.dateTime)
-        let dayIndex   = (startDate.getDay() + 6) % 7
-        let day        = DAY_ORDER[dayIndex]
-        let eventDKey  = dateKey(startDate)
-        let startHour  = startDate.getHours() + startDate.getMinutes() / 60
-        let durHours   = Math.max(SNAP, (endDate - startDate) / 3600000)
-        let block = {
-            start:startHour, dur:durHours,
-            title:event.summary || "Block",
-            location:event.location || "",
-            description:event.description || "",
-            gcalId:event.id
-        }
-
-        // Semantic guard: same date + time + duration + title means it's the
-        // same event even if its UID changed or it was imported from a file.
-        let signature = eventDKey + "|" + plannerBlockSignature(block)
-        if(existingSignatures.has(signature)) continue
-
-        if(startDate >= weekStart && startDate < weekEnd){
-            if(!weekData[day]) weekData[day] = []
-            weekData[day].push(block)
-        }else if(monthRange){
-            if(!monthEvents[eventDKey]) monthEvents[eventDKey] = []
-            monthEvents[eventDKey].push(block)
-        }else{
-            continue
-        }
-        if(event.id) existingIds.add(event.id)
-        existingSignatures.add(signature)
-        added++
-    }
-
-    if(added > 0){
-        buildTimeline()
-        renderWeek()
-        savePlannerState()
-        if(!silent) setSaveStatus(`Pulled ${added} event${added === 1 ? "" : "s"} from Google Calendar`)
-        _gcalShowResult(`Added ${added} new block${added === 1 ? "" : "s"}.`)
+    if(notes.length){
+        if(!silent) setSaveStatus(result.added
+            ? `Pulled ${count(result.added,"event")} from your calendar`
+            : "Calendar changes synced")
+        _gcalShowResult(notes.join(" "))
+        if(result.moved || result.removed || result.kept) showAppToast(notes.join(" "))
     }else if(!silent){
         setSaveStatus("iCal sync — no new ABT events found")
         _gcalShowResult(rangeMode === "all"
             ? "No new matching events in your calendar."
             : `No new matching events in this ${scopeLabel}.`)
     }
+}
+
+// Short non-reversible tag for a feed, so syncing a different calendar never
+// treats the first calendar's rehearsals as canceled.
+function _gcalFeedTag(url){
+    return _gcalHash(String(url).replace(/^webcal:/i,"https:"))
+}
+
+function _gcalHash(text){
+    let hash = 5381
+    for(let ch of text) hash = ((hash * 33) ^ ch.codePointAt(0)) >>> 0
+    return hash.toString(36)
+}
+
+function isCanceledTitle(title){
+    return /^\s*(?:cancell?ed|reassigned)\b/i.test(String(title || ""))
+}
+
+// Bring the planner in line with the feed for [rangeStart, rangeEnd).
+// A block the user hasn't touched follows the calendar (moved or removed). A
+// block whose time, date or title was edited here is always left alone.
+function applyGcalEvents(events,{anchorDate,rangeStart,rangeEnd,feed}){
+    let result = {added:0,moved:0,removed:0,kept:0}
+
+    // Settle on-screen edits into monthEvents and work on that single dated copy.
+    if(!selectedWeekStartKey) selectedWeekStartKey = dateKey(anchorDate)
+    if(TIMELINE_VIEWS.includes(plannerView)){
+        saveAllDays({persist:false})
+        syncSelectedWeekToMonth()
+    }
+    let next = cloneEventsMap(monthEvents)
+    let adopted = false
+
+    let entries = Object.entries(next).flatMap(([key,blocks])=>blocks.map(block=>({key,block})))
+    let signatureOf = entry=> entry.key + "|" + plannerBlockSignature(entry.block)
+    // Location and notes count too, so notes added here are never overwritten.
+    let fullSignatureOf = entry=> signatureOf(entry) + "|" + _gcalHash(
+        [entry.block.location,entry.block.description]
+            .map(text=>String(text || "").replace(/\s+/g," ").trim())
+            .join("|")
+    )
+    let isUntouched = entry=> String(entry.block.gcalSync || "").replace(/^[^#]*#/,"") === fullSignatureOf(entry)
+    let drop = entry=>{
+        entries = entries.filter(item=>item !== entry)
+        next[entry.key] = next[entry.key].filter(block=>block !== entry.block)
+        if(!next[entry.key].length) delete next[entry.key]
+    }
+    let insert = entry=>{
+        ;(next[entry.key] ||= []).push(entry.block)
+        next[entry.key].sort((a,b)=>a.start-b.start)
+        entries.push(entry)
+    }
+
+    let live = events.filter(event=>event.start?.dateTime && !isCanceledTitle(event.summary))
+    let liveIds = new Set(live.map(event=>event.id))
+
+    for(let event of live){
+        if(!isImportRelevantEvent(event.summary || "", event.location || "", event.description || "")) continue
+
+        let startDate = new Date(event.start.dateTime)
+        let endDate   = new Date(event.end?.dateTime || event.start.dateTime)
+        if(Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) continue
+        let entry = {
+            key:dateKey(startDate),
+            block:{
+                start:startDate.getHours() + startDate.getMinutes() / 60,
+                dur:Math.max(SNAP, roundToMinute((endDate - startDate) / 3600000)),
+                title:event.summary || "Block",
+                location:event.location || "",
+                description:event.description || "",
+                gcalId:event.id
+            }
+        }
+        let signature = signatureOf(entry)
+        let stamp = feed + "#" + fullSignatureOf(entry)
+        entry.block.gcalSync = stamp
+
+        let existing = event.id && entries.find(item=>item.block.gcalId === event.id)
+        if(existing){
+            if(existing.block.gcalSync === stamp) continue
+            if(isUntouched(existing)){
+                drop(existing)
+                insert(entry)
+                result.moved++
+            }else if(signatureOf(existing) === signature || !existing.block.gcalSync){
+                // Only the notes differ, or saved before change tracking existed.
+                existing.block.gcalSync = stamp
+                adopted = true
+            }else{
+                // Remember the new version so this is reported once, not on every sync.
+                existing.block.gcalSync = stamp
+                adopted = true
+                result.kept++
+            }
+            continue
+        }
+
+        // Same date, time, length and title is the same rehearsal, even if it came
+        // from a file or the calendar gave it a new id. Link it instead of adding it.
+        let twin = entries.find(item=>signatureOf(item) === signature)
+        if(twin){
+            if(!twin.block.gcalId || !liveIds.has(twin.block.gcalId)){
+                twin.block.gcalId = event.id
+                twin.block.gcalSync = stamp
+                adopted = true
+            }
+            continue
+        }
+
+        insert(entry)
+        result.added++
+    }
+
+    // Canceled or deleted in the calendar. An empty response is not trusted as
+    // "everything was canceled".
+    if(events.length){
+        let fromKey = dateKey(rangeStart)
+        let toKey = dateKey(rangeEnd)
+        entries
+            .filter(entry=>entry.key >= fromKey && entry.key < toKey &&
+                entry.block.gcalId && !liveIds.has(entry.block.gcalId) &&
+                String(entry.block.gcalSync || "").startsWith(feed + "#"))
+            .forEach(entry=>{
+                if(isUntouched(entry)){
+                    drop(entry)
+                    result.removed++
+                }else if(!entry.block.gcalSync.endsWith("#gone")){
+                    entry.block.gcalSync = feed + "#gone"
+                    adopted = true
+                    result.kept++
+                }
+            })
+    }
+
+    let changed = result.added || result.moved || result.removed
+    if(changed || adopted){
+        if(changed) pushUndoState()
+        monthEvents = next
+        weekData = buildWeekDataFromMonthEntries(parseDateKey(selectedWeekStartKey),monthEvents)
+        buildTimeline()
+        renderWeek()
+        if(plannerView === "month") renderMonthView()
+        savePlannerState()
+    }
+    return result
 }
 
 async function gcalIcsPullAll(){
@@ -4731,35 +4871,6 @@ function _gcalShowResult(text, isError){
     el.textContent = text
     el.classList.remove("is-hidden","gcal-result-error")
     if(isError) el.classList.add("gcal-result-error")
-}
-
-// Collect every gcalId already stored in weekData and monthEvents
-function _gcalExistingIds(){
-    let ids = new Set()
-    for(let day of DAY_ORDER){
-        for(let block of (weekData[day] || [])){
-            if(block.gcalId) ids.add(block.gcalId)
-        }
-    }
-    Object.values(monthEvents).forEach(dayEvents => {
-        ;(dayEvents || []).forEach(e => { if(e.gcalId) ids.add(e.gcalId) })
-    })
-    return ids
-}
-
-// Date-aware semantic signatures of every block already in the planner, so a
-// re-sync of the same calendar never adds a duplicate even when the calendar
-// UID changed or the event was previously imported from a file.
-function _gcalExistingSignatures(weekStart){
-    let signatures = new Set()
-    DAY_ORDER.forEach((day,index) => {
-        let dKey = dateKey(addDays(weekStart,index))
-        ;(weekData[day] || []).forEach(block => signatures.add(dKey + "|" + plannerBlockSignature(block)))
-    })
-    Object.entries(monthEvents).forEach(([dKey,dayEvents]) => {
-        ;(dayEvents || []).forEach(block => signatures.add(dKey + "|" + plannerBlockSignature(block)))
-    })
-    return signatures
 }
 
 // Phone: swipe the mobile calendar bar left/right to navigate periods
@@ -5225,14 +5336,15 @@ function emptyWeekData(){
 }
 
 function normalizePlannerBlock(block){
-    let start = Math.round(Number(block?.start || 0) * 100) / 100
-    let dur = Math.round(Number(block?.dur || 0) * 100) / 100
+    let start = roundToMinute(block?.start)
+    let dur = roundToMinute(block?.dur)
     return {
         start,
         dur,
         title: String(block?.title || "").trim(),
         location: String(block?.location || "").trim(),
-        description: String(block?.description || "").trim()
+        description: String(block?.description || "").trim(),
+        ...gcalMeta(block)
     }
 }
 
@@ -5251,8 +5363,8 @@ function normalizePlannerBlockTitle(title){
 function plannerBlockSignature(block){
     let normalized = normalizePlannerBlock(block)
     return [
-        normalized.start,
-        normalized.dur,
+        Math.round(normalized.start * 60),
+        Math.round(normalized.dur * 60),
         normalizePlannerBlockTitle(normalized.title)
     ].join("|")
 }
@@ -5396,7 +5508,7 @@ function syncSelectedWeekToMonth(){
             title:item.title,
             location:item.location,
             description:item.description,
-            ...(item.gcalId && {gcalId:item.gcalId})
+            ...gcalMeta(item)
         }))
 
         if(items.length) monthEvents[key] = items
@@ -5895,7 +6007,7 @@ function loadWeekFromMonth(key,options={}){
                     title:event.title,
                     location:event.location,
                     description:event.description,
-                    ...(event.gcalId && {gcalId:event.gcalId})
+                    ...gcalMeta(event)
                 }))
         })
     }
@@ -5923,7 +6035,7 @@ function buildWeekDataFromMonthEntries(startDate,sourceMonthEvents=monthEvents){
                 title:event.title,
                 location:event.location,
                 description:event.description,
-                ...(event.gcalId && {gcalId:event.gcalId})
+                ...gcalMeta(event)
             }))
     })
 
@@ -7230,8 +7342,8 @@ function importICS(fileOverride=null){
             if(!importedMonthEvents[key]) importedMonthEvents[key] = []
 
             importedMonthEvents[key].push({
-                start: Math.round(start * 100) / 100,
-                dur: Math.round(dur * 100) / 100,
+                start: roundToMinute(start),
+                dur: roundToMinute(dur),
                 title,
                 location,
                 description
@@ -7256,8 +7368,8 @@ function importICS(fileOverride=null){
             let eventKey = eventDate ? dateKey(eventDate) : String(dayKey || "")
             return [
                 eventKey,
-                Math.round(Number(start || 0) * 100) / 100,
-                Math.round(Number(dur || 0) * 100) / 100,
+                Math.round(Number(start || 0) * 60),
+                Math.round(Number(dur || 0) * 60),
                 normalizeImportedEventTitle(title)
             ].join("|")
         }
@@ -7296,8 +7408,8 @@ function importICS(fileOverride=null){
             seenImportedSemanticEvents.add(semanticSignature)
 
             importedWeekData[dayKey].push({
-                start: Math.round(visibleStart * 100) / 100,
-                dur: Math.round(dur * 100) / 100,
+                start: roundToMinute(visibleStart),
+                dur: roundToMinute(dur),
                 title,
                 location,
                 description
@@ -7489,7 +7601,10 @@ function importICS(fileOverride=null){
             return
         }
 
-        const events = text.match(/BEGIN:VEVENT[\s\S]*?END:VEVENT/g) || []
+        // Drop reminders first: their DESCRIPTION/DURATION could be read as the event's.
+        const events = text
+            .replace(/BEGIN:VALARM[\s\S]*?END:VALARM\n?/g,"")
+            .match(/BEGIN:VEVENT[\s\S]*?END:VEVENT/g) || []
         const parsedEvents = events
             .map(ev => {
                 let startInfo = parseIcsDateInfo(getProperty(ev, "DTSTART"))
@@ -7501,6 +7616,7 @@ function importICS(fileOverride=null){
 
                 return {
                     uid: getField(ev, "UID") || "",
+                    status: (getField(ev, "STATUS") || "").toUpperCase(),
                     recurrenceId: parseIcsDate(getProperty(ev, "RECURRENCE-ID")),
                     startDate: startInfo?.date || null,
                     endDate,
@@ -7513,6 +7629,7 @@ function importICS(fileOverride=null){
                     rdates: propertyDateList(getProperties(ev, "RDATE"))
                 }
             })
+            .filter(event => event.status !== "CANCELLED" && !isCanceledTitle(event.title))
             .filter(event => event.startDate && event.endDate && event.endDate > event.startDate && !event.allDay)
 
         let overriddenOccurrences = new Set(parsedEvents

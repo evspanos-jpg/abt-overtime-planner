@@ -486,7 +486,7 @@ test("phone layout nav bar, agenda sheet, and period navigation work on Pixel vi
   const initial = await page.evaluate(() => ({
     deviceMode: document.body.dataset.deviceMode,
     isPhoneLayout: isPhoneLayout(),
-    weekButtonLabel: document.querySelector("[data-mobile-nav='week'] span:last-child")?.textContent?.trim() || "",
+    weekButtonLabel: document.querySelector("[data-mobile-nav='week'] > span:last-child")?.textContent?.trim() || "",
     mobileMonthText: document.getElementById("mobileMonthLabel")?.textContent?.trim() || "",
     mobileDateText: document.getElementById("mobileDateLabel")?.textContent?.trim() || "",
     hasCalBar: !!document.querySelector(".mobile-calendar-bar"),

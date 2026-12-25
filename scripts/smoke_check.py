@@ -26,10 +26,10 @@ def main() -> None:
 
     html = client.get("/").get_data(as_text=True)
     html_markers = [
-        "static/planner-ui.css?v=1",
-        "static/planner-ui.js?v=1",
-        "static/planner-app.js?v=1",
-        "static/overtime-rules.js?v=1",
+        "static/planner-ui.css?v=",
+        "static/planner-ui.js?v=",
+        "static/planner-app.js?v=",
+        "static/overtime-rules.js?v=",
         "deviceModeBadge",
         "settingsModeValue",
         "otRulesRegularSpanValue",
@@ -48,6 +48,7 @@ def main() -> None:
         'document.querySelectorAll(".day-column")',
         'getProperty(ev, "RECURRENCE-ID")',
         "seenImportedSourceEvents",
+        "applyGcalEvents",
     ]
     for marker in planner_markers:
         assert marker in planner_js, f"Missing planner marker: {marker}"

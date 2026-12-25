@@ -5,12 +5,13 @@ import os
 import secrets
 from datetime import timedelta
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import requests as http_requests
 from flask import Flask, Response, abort, jsonify, redirect, render_template, request, session, url_for
 
-from analyzer import DAILY_NO_OVERTIME_LIMIT, simulate_schedule
+from analyzer import simulate_schedule
+from ics_feed import parse_feed
 
 app = Flask(__name__, static_folder=None)
 
@@ -178,11 +179,6 @@ def simulate():
         return {"error": "Unauthorized"}, 403
     data = request.json or {}
     schedule = data.get("schedule", [])
-    total_worked_hours = sum(
-        float(block.get("duration", block.get("dur", 0)) or 0) for block in schedule
-    )
-    if total_worked_hours <= DAILY_NO_OVERTIME_LIMIT:
-        return jsonify({"pay": 0, "type": ""})
     result = simulate_schedule(schedule)
     return jsonify({"pay": result["pay"], "type": result["type"] if result["pay"] > 0 else ""})
 
@@ -191,120 +187,74 @@ def simulate():
 # Calendar sync (iCal URL — fetched and parsed server-side)
 # ---------------------------------------------------------------------------
 
-def _parse_ics(ics_text, win_start="", win_end=""):
-    """Parse ICS text into Google Calendar API-shaped event dicts."""
-    lines = []
-    for raw in ics_text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        if raw.startswith((" ", "\t")) and lines:
-            lines[-1] += raw[1:]
-        else:
-            lines.append(raw)
-
-    events, current = [], None
-    for line in lines:
-        s = line.strip()
-        if s == "BEGIN:VEVENT":
-            current = {}
-        elif s == "END:VEVENT" and current is not None:
-            ev = _vevent_to_gcal(current, win_start, win_end)
-            if ev:
-                events.append(ev)
-            current = None
-        elif current is not None and ":" in line:
-            key_part, _, value = line.partition(":")
-            parts = key_part.split(";")
-            key = parts[0].upper()
-            params = {}
-            for p in parts[1:]:
-                if "=" in p:
-                    pk, _, pv = p.partition("=")
-                    params[pk.upper()] = pv
-            value = (value
-                     .replace("\\n", "\n")
-                     .replace("\\,", ",")
-                     .replace("\\;", ";")
-                     .replace("\\\\", "\\"))
-            current[key] = {"value": value, "params": params}
-    return events
+MAX_FEED_BYTES = 10 * 1024 * 1024
+MAX_FEED_REDIRECTS = 5
+ALLOWED_FEED_DOMAINS = ("google.com", "outlook.com", "office365.com", "live.com", "icloud.com")
 
 
-def _vevent_to_gcal(vevent, win_start, win_end):
-    def fv(k):
-        v = vevent.get(k)
-        return v["value"] if isinstance(v, dict) else ""
-    def fp(k):
-        v = vevent.get(k)
-        return v["params"] if isinstance(v, dict) else {}
-
-    dtstart = fv("DTSTART")
-    dtend   = fv("DTEND") or dtstart
-    if fp("DTSTART").get("VALUE") == "DATE" or "T" not in dtstart:
-        return None  # skip all-day events
-
-    def ics_to_iso(dt, tzid):
-        utc = dt.endswith("Z")
-        s = dt.rstrip("Z")
-        if len(s) < 15:
-            return None, None
-        iso = f"{s[0:4]}-{s[4:6]}-{s[6:8]}T{s[9:11]}:{s[11:13]}:{s[13:15]}"
-        return (iso + "Z", "UTC") if utc else (iso, tzid or "")
-
-    tzid = fp("DTSTART").get("TZID", "")
-    start_iso, start_tz = ics_to_iso(dtstart, tzid)
-    end_iso,   end_tz   = ics_to_iso(dtend, fp("DTEND").get("TZID", tzid))
-    if not start_iso:
-        return None
-
-    date_part = dtstart.rstrip("Z")[:8]
-    if win_start and date_part < win_start:
-        return None
-    if win_end and date_part >= win_end:
-        return None
-
-    return {
-        "id":          fv("UID") or dtstart,
-        "summary":     fv("SUMMARY"),
-        "location":    fv("LOCATION"),
-        "description": fv("DESCRIPTION"),
-        "start": {"dateTime": start_iso, "timeZone": start_tz},
-        "end":   {"dateTime": end_iso or start_iso, "timeZone": end_tz or start_tz},
-    }
+class FeedNotAllowed(Exception):
+    """The URL, or somewhere it redirected to, is not a supported calendar host."""
 
 
-@app.route("/gcal/ics-pull")
-def gcal_ics_pull():
-    if not is_logged_in():
-        return {"error": "Unauthorized"}, 403
-    url = request.args.get("url", "").strip()
-    if url.lower().startswith("webcal://"):
-        url = "https://" + url[len("webcal://"):]
-    host = (urlparse(url).hostname or "").lower()
-    allowed_host = (
-        host == "calendar.google.com"
-        or host.endswith(".google.com")
-        or host.endswith(".outlook.com")
-        or host.endswith(".office365.com")
-        or host.endswith(".live.com")
-        or host.endswith(".icloud.com")
+def _feed_url_allowed(url):
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    return parsed.scheme == "https" and any(
+        host.endswith("." + domain) for domain in ALLOWED_FEED_DOMAINS
     )
-    if not (url.startswith("https://") and allowed_host):
-        return {"error": "Only Google, Outlook, or iCloud iCal URLs are supported"}, 400
-    time_min = request.args.get("start", "")
-    time_max = request.args.get("end", "")
-    win_start = time_min[:10].replace("-", "") if time_min else ""
-    win_end   = time_max[:10].replace("-", "") if time_max else ""
-    try:
-        resp = http_requests.get(
+
+
+def _fetch_feed(url):
+    """Download a feed, checking the host again on every redirect."""
+    for _ in range(MAX_FEED_REDIRECTS + 1):
+        if not _feed_url_allowed(url):
+            raise FeedNotAllowed()
+        with http_requests.get(
             url,
             timeout=15,
             headers={"User-Agent": "ABT-Overtime-Planner/1.0"},
-        )
-        resp.raise_for_status()
-        return jsonify({"events": _parse_ics(resp.text, win_start, win_end)})
+            allow_redirects=False,
+            stream=True,
+        ) as resp:
+            if resp.is_redirect:
+                url = urljoin(url, resp.headers["Location"])
+                continue
+            resp.raise_for_status()
+            data = bytearray()
+            for chunk in resp.iter_content(65536):
+                data += chunk
+                if len(data) > MAX_FEED_BYTES:
+                    raise ValueError("calendar feed is too large")
+            # iCalendar is UTF-8 by definition; requests would guess Latin-1 when
+            # the header has no charset and garble titles such as "Coppélia".
+            return data.decode("utf-8-sig", errors="replace")
+    raise ValueError("too many redirects")
+
+
+# POST only: a feed URL is a secret, and a query string ends up in access logs.
+@app.route("/gcal/ics-pull", methods=["POST"])
+def gcal_ics_pull():
+    if not is_logged_in():
+        return {"error": "Unauthorized"}, 403
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return {"error": "Invalid request"}, 400
+    url = str(body.get("url") or "").strip()
+    if url.lower().startswith("webcal://"):
+        url = "https://" + url[len("webcal://"):]
+    try:
+        text = _fetch_feed(url)
+        if "BEGIN:VCALENDAR" not in text:
+            return {"error": "That link did not return a calendar. Check the iCal URL."}, 502
+        return jsonify({"events": parse_feed(text, body.get("start"), body.get("end"))})
+    except FeedNotAllowed:
+        return {"error": "Only Google, Outlook, or iCloud iCal URLs are supported"}, 400
     except http_requests.exceptions.Timeout:
         return {"error": "Timed out fetching iCal URL"}, 504
     except Exception as exc:
-        app.logger.error("ICS pull error: %s", exc)
+        # Never log the exception text: requests puts the secret URL in it.
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        app.logger.error("ICS pull error: %s (status %s)", type(exc).__name__, status)
         return {"error": "Could not fetch iCal URL"}, 502
 
 

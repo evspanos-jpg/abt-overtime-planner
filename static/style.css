@@ -1766,6 +1766,14 @@ body.mode-phone .resize-handle {
     left: 4px !important;
 }
 
+/* On a phone both buttons are always visible, and Copy at top-left hid the
+   rehearsal title. Stack it under Edit (phone blocks are at least 56px tall). */
+body.mode-phone .event-copy-button {
+    left: auto !important;
+    right: 4px !important;
+    top: 29px !important;
+}
+
 /* Field-by-field copy popover (for pasting a block into a form one field at a
    time). Themed via variables so it reads in both light and dark mode. */
 .block-copy-menu {

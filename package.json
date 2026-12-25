@@ -2,7 +2,7 @@
   "name": "abt-overtime-planner-tests",
   "private": true,
   "scripts": {
-    "test:calendar": "playwright test tests/calendar-import.spec.js"
+    "test:calendar": "playwright test"
   },
   "devDependencies": {
     "@playwright/test": "1.55.0"

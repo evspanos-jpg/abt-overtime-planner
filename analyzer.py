@@ -12,12 +12,16 @@ CONTINUOUS_RESET_BREAK_HOURS = float(BASE_RULES.get("continuous_reset_break_hour
 DAILY_RESET_BREAK_HOURS = float(BASE_RULES.get("daily_reset_break_hours", 1))
 
 
+# Times are fractions of an hour, so compare with a little slack (matches the UI).
+EPSILON = 1e-4
+
+
 def continuous_span_extra_regular_allowance(previous_duration, gap, duration):
     for rule in CONTINUOUS_SPAN_EXCEPTIONS:
         if (
-            abs(float(rule.get("previous_duration", 0)) - previous_duration) < 1e-9
-            and abs(float(rule.get("gap", 0)) - gap) < 1e-9
-            and abs(float(rule.get("duration", 0)) - duration) < 1e-9
+            abs(float(rule.get("previous_duration", 0)) - previous_duration) < EPSILON
+            and abs(float(rule.get("gap", 0)) - gap) < EPSILON
+            and abs(float(rule.get("duration", 0)) - duration) < EPSILON
         ):
             return float(rule.get("extra_regular_allowance", 0))
     return 0.0
@@ -27,7 +31,7 @@ def simulate_schedule(schedule):
     schedule = sorted(schedule, key=lambda x: float(x["start"]))
     total_worked_hours = sum(float(block.get("duration", block.get("dur", 0)) or 0) for block in schedule)
 
-    if total_worked_hours <= DAILY_NO_OVERTIME_LIMIT:
+    if total_worked_hours <= DAILY_NO_OVERTIME_LIMIT + EPSILON:
         return {
             "type": "SAFE",
             "hours": 0,
@@ -53,9 +57,9 @@ def simulate_schedule(schedule):
         if last_end is not None:
             gap = start - last_end
             extra_regular_allowance = continuous_span_extra_regular_allowance(previous_duration, gap, duration)
-            if gap >= CONTINUOUS_RESET_BREAK_HOURS:
+            if gap >= CONTINUOUS_RESET_BREAK_HOURS - EPSILON:
                 continuous_hours = 0.0
-            if gap >= DAILY_RESET_BREAK_HOURS:
+            if gap >= DAILY_RESET_BREAK_HOURS - EPSILON:
                 daily_hours = 0.0
 
         before = continuous_hours

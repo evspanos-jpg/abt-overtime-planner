@@ -110,3 +110,11 @@ def test_dur_alias_is_accepted():
 
 def test_empty_schedule_is_safe():
     assert simulate_schedule([])["type"] == "SAFE"
+
+
+def test_minute_fractions_do_not_create_overtime():
+    # 1:20 + 1:20 + 1:20 is exactly 4 hours, and a break of exactly 60 minutes
+    # resets the span, even though neither is exact in floating point.
+    assert simulate_schedule(schedule_from([80 / 60] * 3, 5 / 60))["type"] == "SAFE"
+    late = [{"start": 610 / 60, "duration": 175 / 60}, {"start": 845 / 60, "duration": 175 / 60}]
+    assert simulate_schedule(late)["type"] == "SAFE"
