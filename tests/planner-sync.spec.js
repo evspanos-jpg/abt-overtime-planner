@@ -1,6 +1,8 @@
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 
+test.use({ timezoneId: "America/New_York" });
+
 const APP = "file:///" + path.resolve(__dirname, "..", "index.html").replaceAll("\\", "/");
 const FEED = "https://calendar.google.com/calendar/ical/test/basic.ics";
 const ev = (id, day, from, to, extra = {}) => ({
@@ -131,4 +133,18 @@ test("canceled events in an imported file are skipped", async ({ page }) => {
       vevent("2", "03", "STATUS:CANCELLED\nSUMMARY:SYLVIA") + vevent("3", "04", "SUMMARY:CANCELED - SYLVIA") + "END:VCALENDAR")
   });
   await expect.poll(() => blocks(page)).toEqual(["2027-02-02 11 1 SYLVIA"]);
+});
+
+test("imported recurring series respects COUNT, alternate weeks and daylight saving", async ({ page }) => {
+  await open(page, { events: [] });
+  const vevent = (uid, day, rule) => `BEGIN:VEVENT\nUID:${uid}\nDTSTART:2027${day}T110000\nDTEND:2027${day}T120000\nSUMMARY:${uid}\n${rule}END:VEVENT\n`;
+  await page.locator("#fileInput").setInputFiles({
+    name: "r.ics", mimeType: "text/calendar",
+    buffer: Buffer.from("BEGIN:VCALENDAR\n" + vevent("SYLVIA", "0310", "") +
+      vevent("GISELLE", "0215", "RRULE:FREQ=WEEKLY;COUNT=4\n") +
+      vevent("JEWELS", "0303", "RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE\n") + "END:VCALENDAR")
+  });
+  await expect.poll(() => blocks(page)).toEqual([
+    "2027-03-01 11 1 GISELLE", "2027-03-03 11 1 JEWELS", "2027-03-08 11 1 GISELLE", "2027-03-10 11 1 SYLVIA",
+    "2027-03-15 11 1 JEWELS", "2027-03-17 11 1 JEWELS", "2027-03-29 11 1 JEWELS", "2027-03-31 11 1 JEWELS"]);
 });

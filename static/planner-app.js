@@ -275,6 +275,18 @@ function gcalMeta(block){
     }
 }
 
+// The stored fields of a block, without any DOM or display extras.
+function blockFields(block){
+    return {
+        start:block.start,
+        dur:block.dur,
+        title:block.title,
+        location:block.location,
+        description:block.description,
+        ...gcalMeta(block)
+    }
+}
+
 function hoursToPixels(hours){
     return (hours/HOURS)*timelineHeight()
 }
@@ -1135,14 +1147,7 @@ function snapshotWeekFromDom(){
     let visibleDays = new Set(TIMELINE_VIEWS.includes(plannerView) ? visibleTimelineDays() : [])
     return DAY_ORDER.reduce((snapshot,day)=>{
         let schedule = visibleDays.has(day) ? getSchedule(day) : (weekData[day] || [])
-        snapshot[day] = schedule.map(block=>({
-            start:block.start,
-            dur:block.dur,
-            title:block.title,
-            location:block.location,
-            description:block.description,
-            ...gcalMeta(block)
-        }))
+        snapshot[day] = schedule.map(blockFields)
         return snapshot
     }, emptyWeekData())
 }
@@ -1916,14 +1921,7 @@ function saveEditedBlock(){
         let movedBlock = getBlockData(editingBlock)
         saveAllDays({persist:false})
         editingBlock.remove()
-        weekData[day] = [...(weekData[day] || []),{
-            start:movedBlock.start,
-            dur:movedBlock.dur,
-            title:movedBlock.title,
-            location:movedBlock.location,
-            description:movedBlock.description,
-            ...gcalMeta(movedBlock)
-        }].sort((a,b)=>a.start-b.start)
+        weekData[day] = [...(weekData[day] || []),blockFields(movedBlock)].sort((a,b)=>a.start-b.start)
         currentDay = day
         clearSelection()
         renderWeek()
@@ -1973,14 +1971,7 @@ function saveAllDays(options={}){
     if(!TIMELINE_VIEWS.includes(plannerView)) return
 
     visibleTimelineDays().forEach(day=>{
-        weekData[day] = getSchedule(day).map(b=>({
-            start:b.start,
-            dur:b.dur,
-            title:b.title,
-            location:b.location,
-            description:b.description,
-            ...gcalMeta(b)
-        }))
+        weekData[day] = getSchedule(day).map(blockFields)
     })
 
     if(options.persist !== false){
@@ -2198,51 +2189,6 @@ function deleteAllBlocks(){
     updateUndoButton()
 }
 
-function ensureDeleteAllButton(){
-    if(document.querySelector("[data-delete-all-button]")) return
-
-    const firstGroup = document.querySelector("#controls .tool-group")
-    if(!firstGroup) return
-
-    const button = document.createElement("button")
-    button.type = "button"
-    button.className = "danger"
-    button.dataset.deleteAllButton = "true"
-    button.textContent = "Delete All"
-    button.onclick = deleteAllBlocks
-    firstGroup.appendChild(button)
-}
-
-function ensureDeleteSelectedButton(){
-    if(document.querySelector("[data-delete-selected-button]")) return
-
-    const group = document.querySelectorAll("#controls .tool-group")[1]
-    if(!group) return
-
-    const button = document.createElement("button")
-    button.type = "button"
-    button.className = "danger"
-    button.dataset.deleteSelectedButton = "true"
-    button.textContent = "Delete Selected"
-    button.onclick = deleteSelectedBlocks
-    group.appendChild(button)
-}
-
-function ensureSelectAllCalendarButton(){
-    if(document.querySelector("[data-select-calendar-button]")) return
-
-    const group = document.querySelectorAll("#controls .tool-group")[1]
-    if(!group) return
-
-    const button = document.createElement("button")
-    button.type = "button"
-    button.className = "secondary"
-    button.dataset.selectCalendarButton = "true"
-    button.textContent = "Select Calendar"
-    button.onclick = selectAllCalendarEvents
-    group.appendChild(button)
-}
-
 function cloneToolbarDefaults(){
     return TOOLBAR_DEFAULTS.map(item=>({...item}))
 }
@@ -2458,10 +2404,6 @@ function setDefaultPlannerView(view){
         console.warn("Default view could not be saved.",error)
     }
     syncSettingsControls()
-}
-
-function cloneJsonValue(value){
-    return JSON.parse(JSON.stringify(value ?? {}))
 }
 
 function normalizeCustomOvertimeRules(value){
@@ -3441,25 +3383,6 @@ function rebuildToolbar(){
         return node
     }
 
-    function filePicker(parent,label,id,accept,onChange){
-        const picker = document.createElement("label")
-        picker.className = "file-picker"
-
-        const text = document.createElement("span")
-        text.textContent = label
-        picker.appendChild(text)
-
-        const input = document.createElement("input")
-        input.type = "file"
-        input.id = id
-        input.accept = accept
-        input.addEventListener("change",onChange)
-        picker.appendChild(input)
-        parent.appendChild(picker)
-
-        return picker
-    }
-
     function addGlyph(node,iconClass,label){
         if(iconClass){
             node.classList.add("icon-text-button")
@@ -3829,12 +3752,6 @@ function calculateDailyPay(schedule){
     },0)
 }
 
-function calculateWeeklyPay(){
-    return DAY_ORDER.reduce((total,day)=>{
-        return total + calculateDailyPay(getSchedule(day))
-    },0)
-}
-
 function markScheduleOverlaps(schedule){
     let latestEndingBlock = null
 
@@ -3869,14 +3786,7 @@ function update(options={}){
         weeklyTotal += daily
 
         if(visibleDays.has(day)){
-            weekData[day] = schedule.map(b=>({
-                start:b.start,
-                dur:b.dur,
-                title:b.title,
-                location:b.location,
-                description:b.description,
-                ...gcalMeta(b)
-            }))
+            weekData[day] = schedule.map(blockFields)
         }
 
         schedule.forEach(block=>{
@@ -5327,10 +5237,6 @@ function weekRangeLabel(start){
     return startLabel+" - "+endLabel
 }
 
-function weekDateLabel(start,index){
-    return addDays(start,index).toLocaleDateString(undefined,{month:"short",day:"numeric"})
-}
-
 function emptyWeekData(){
     return {mon:[],tue:[],wed:[],thu:[],fri:[],sat:[],sun:[]}
 }
@@ -5502,14 +5408,7 @@ function syncSelectedWeekToMonth(){
 
     DAY_ORDER.forEach((day,index)=>{
         let key = dateKey(addDays(start,index))
-        let items = (weekData[day] || []).map(item=>({
-            start:item.start,
-            dur:item.dur,
-            title:item.title,
-            location:item.location,
-            description:item.description,
-            ...gcalMeta(item)
-        }))
+        let items = (weekData[day] || []).map(blockFields)
 
         if(items.length) monthEvents[key] = items
         else delete monthEvents[key]
@@ -6001,14 +5900,7 @@ function loadWeekFromMonth(key,options={}){
             let currentDateKey = dateKey(addDays(start,index))
             let items = monthEvents[currentDateKey] || []
             selectedWeekData[day] = items
-                .map(event=>({
-                    start:event.start,
-                    dur:event.dur,
-                    title:event.title,
-                    location:event.location,
-                    description:event.description,
-                    ...gcalMeta(event)
-                }))
+                .map(blockFields)
         })
     }
 
@@ -6029,14 +5921,7 @@ function buildWeekDataFromMonthEntries(startDate,sourceMonthEvents=monthEvents){
     DAY_ORDER.forEach((day,index)=>{
         let currentDateKey = dateKey(addDays(startDate,index))
         selectedWeekData[day] = (sourceMonthEvents[currentDateKey] || [])
-            .map(event=>({
-                start:event.start,
-                dur:event.dur,
-                title:event.title,
-                location:event.location,
-                description:event.description,
-                ...gcalMeta(event)
-            }))
+            .map(blockFields)
     })
 
     return selectedWeekData
@@ -6052,13 +5937,7 @@ function isDateInSelectedWeek(date){
 
 function cloneScheduleForPay(items){
     return items
-        .map(item=>({
-            start:item.start,
-            dur:item.dur,
-            title:item.title,
-            location:item.location,
-            description:item.description
-        }))
+        .map(blockFields)
         .sort((a,b)=>a.start-b.start)
 }
 
@@ -6110,13 +5989,7 @@ function plannerWeekItemForDateKey(eventDateKey){
         let currentKey = dateKey(addDays(start,index))
         if(currentKey === eventDateKey){
             let day = DAY_ORDER[index]
-            return (weekData[day] || []).map(block=>({
-                start:block.start,
-                dur:block.dur,
-                title:block.title,
-                location:block.location,
-                description:block.description
-            }))
+            return (weekData[day] || []).map(blockFields)
         }
     }
 
@@ -6282,10 +6155,6 @@ function matchesSearchValues(values,query){
     }
 
     return booleanSearchSegments(normalizedQuery).some(segment=>segmentMatchesBooleanSearch(normalizedValuesList,segment))
-}
-
-function matchesSearchQuery(block,query){
-    return matchesSearchValues(searchableBlockValues(block),query)
 }
 
 function fullSearchFieldValues(block){
@@ -7243,44 +7112,6 @@ function importICS(fileOverride=null){
                 String(date.getMinutes()).padStart(2,"0")
         }
 
-        function addMonthsClamped(date, months){
-            let next = new Date(date)
-            let dayOfMonth = next.getDate()
-            next.setDate(1)
-            next.setMonth(next.getMonth() + months)
-            let lastDay = new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate()
-            next.setDate(Math.min(dayOfMonth, lastDay))
-            return next
-        }
-
-        function getRecurrenceRangeEnd(startDate, rule, untilDate, countLimit, interval){
-            if(untilDate) return new Date(untilDate)
-
-            if(countLimit){
-                if(rule.FREQ === "MONTHLY"){
-                    return addMonthsClamped(startDate, Math.max((countLimit - 1) * interval, 0) + 1)
-                }
-
-                let daysToAdd = rule.FREQ === "WEEKLY"
-                    ? Math.max((countLimit - 1) * interval * 7, 7)
-                    : Math.max((countLimit - 1) * interval, 1)
-                let end = new Date(startDate)
-                end.setDate(end.getDate() + daysToAdd)
-                return end
-            }
-
-            if(rule.FREQ === "MONTHLY"){
-                return addMonthsClamped(startDate, Math.max(interval * 12, 12))
-            }
-
-            let daysToAdd = rule.FREQ === "WEEKLY"
-                ? Math.max(interval * 366, 366)
-                : Math.max(interval * 366, 366)
-            let end = new Date(startDate)
-            end.setDate(end.getDate() + daysToAdd)
-            return end
-        }
-
         function parseRRule(value){
             if(!value) return null
 
@@ -7325,12 +7156,6 @@ function importICS(fileOverride=null){
                 .filter(Boolean)
         }
 
-        function sameDate(a,b){
-            return a.getFullYear() === b.getFullYear() &&
-                   a.getMonth() === b.getMonth() &&
-                   a.getDate() === b.getDate()
-        }
-
         function startOfDay(date){
             return new Date(date.getFullYear(), date.getMonth(), date.getDate())
         }
@@ -7352,25 +7177,13 @@ function importICS(fileOverride=null){
             if(!firstImportedDate) firstImportedDate = new Date(eventDate.getFullYear(),eventDate.getMonth(),eventDate.getDate())
         }
 
-        function normalizeImportedEventTitle(title){
-            return String(title || "")
-                .normalize("NFD")
-                .replace(/[\u0300-\u036f]/g, "")
-                .toLowerCase()
-                .replace(/\([^)]*\bstudio\b[^)]*\)/g, " ")
-                .replace(/\b(?:rehearsal|performance)\b/g, " ")
-                .replace(/[^a-z0-9]+/g, " ")
-                .replace(/\s+/g, " ")
-                .trim()
-        }
-
         function importedEventSignature(eventDate, dayKey, start, dur, title){
             let eventKey = eventDate ? dateKey(eventDate) : String(dayKey || "")
             return [
                 eventKey,
                 Math.round(Number(start || 0) * 60),
                 Math.round(Number(dur || 0) * 60),
-                normalizeImportedEventTitle(title)
+                normalizePlannerBlockTitle(title)
             ].join("|")
         }
 
@@ -7666,12 +7479,13 @@ function importICS(fileOverride=null){
                 let countLimit = rule.COUNT ? Number(rule.COUNT) : null
                 let interval = Math.max(Number(rule.INTERVAL || 1),1)
                 let added = 0
-                let cursor = startOfDay(rangeStart)
+                // COUNT runs from the first occurrence, even if that is before this month.
+                let cursor = startOfDay(countLimit ? startLimit : rangeStart)
 
                 if(untilDate && untilDate < rangeEnd) rangeEnd = untilDate
 
                 function daysBetween(a,b){
-                    return Math.floor((startOfDay(a) - startOfDay(b)) / (1000 * 60 * 60 * 24))
+                    return Math.round((startOfDay(a) - startOfDay(b)) / (1000 * 60 * 60 * 24))
                 }
 
                 function monthsBetween(a,b){
@@ -7686,7 +7500,7 @@ function importICS(fileOverride=null){
                     }
 
                     if(rule.FREQ === "WEEKLY"){
-                        let weeks = Math.floor(daysBetween(date,startDate) / 7)
+                        let weeks = daysBetween(startOfPlannerWeek(date),startOfPlannerWeek(startDate)) / 7
                         return weeks % interval === 0 && weekdays.includes(days[date.getDay()])
                     }
 
@@ -7705,7 +7519,8 @@ function importICS(fileOverride=null){
                         occurrenceDate.setHours(startDate.getHours(),startDate.getMinutes(),0,0)
 
                         let occurrenceKey = String(uid || "").trim().toLowerCase()+"|"+dateTimeExclusionKey(occurrenceDate)
-                        if(!excluded.has(dateTimeExclusionKey(occurrenceDate)) &&
+                        if(cursor >= rangeStart &&
+                           !excluded.has(dateTimeExclusionKey(occurrenceDate)) &&
                            (!uid || !overriddenOccurrences.has(occurrenceKey))){
                             addImportedEvent(
                                 dayKey,
@@ -7886,23 +7701,6 @@ function foldIcsLine(line){
     }
 
     return result + value
-}
-
-function dateForBlock(baseMonday,dayIndex,hourValue){
-    let dayOffset = dayIndex + Math.floor(hourValue / 24)
-    let hour = Math.floor(hourValue % 24)
-    let minute = Math.round((hourValue - Math.floor(hourValue)) * 60)
-    let date = new Date(baseMonday)
-
-    if(minute === 60){
-        hour++
-        minute = 0
-    }
-
-    date.setDate(baseMonday.getDate() + dayOffset)
-    date.setHours(hour,minute,0,0)
-
-    return date
 }
 
 function formatLocalIcsDate(date){
@@ -9049,14 +8847,6 @@ function updateOutlookChromeButtons(){
     }
 }
 
-function toggleRibbonAutoHide(){
-    document.body.classList.toggle("ribbon-auto-hide")
-    if(!document.body.classList.contains("ribbon-auto-hide")) hideRibbonPeek()
-    if(document.body.classList.contains("ribbon-auto-hide")) closeOpenFileMenus()
-    updateOutlookChromeButtons()
-    saveOutlookChromeState()
-}
-
 function toggleNavigationPaneAutoHide(){
     document.body.classList.toggle("navigation-auto-hide")
     updateOutlookChromeButtons()
@@ -9082,15 +8872,6 @@ function revealRibbon(){
 
 function hideRibbonPeek(){
     document.querySelector(".outlook-topbar")?.classList.remove("ribbon-peek","ribbon-menu-open")
-}
-
-function setActiveRibbonTab(tab){
-    if(!tab) return
-    document.querySelectorAll(".outlook-ribbon-tab").forEach(button=>{
-        let active = button === tab
-        button.classList.toggle("is-active",active)
-        button.setAttribute("aria-selected",String(active))
-    })
 }
 
 function openRibbonMenu(menuButtonId){
@@ -9191,18 +8972,6 @@ function resetRibbonFlyoutOverflow(){
         node.style.overflowX = ""
         node.style.overflowY = ""
     })
-}
-
-function showRibbonFromTab(tab=null,event=null){
-    event?.stopPropagation()
-    setActiveRibbonTab(tab)
-    revealRibbon()
-    const target = tab?.dataset?.ribbonTarget || "home"
-    if(target === "home"){
-        closeOpenFileMenus()
-        return
-    }
-    openRibbonMenu(target)
 }
 
 function openMenuFromQueryParam(){

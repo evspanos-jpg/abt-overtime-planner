@@ -19,7 +19,7 @@ pip install -r requirements.txt
 npm install
 
 # Run E2E tests
-npx playwright test tests/calendar-import.spec.js
+npx playwright test
 
 # Run a single test by title
 npx playwright test --grep "test name here"
@@ -27,8 +27,8 @@ npx playwright test --grep "test name here"
 # Run in headed mode (see the browser)
 npx playwright test --headed
 
-# Run the Python OT-engine unit tests (pip install -r requirements-dev.txt first)
-python -m pytest tests/test_overtime.py
+# Run the Python unit tests: OT engine and calendar feed (pip install -r requirements-dev.txt first)
+python -m pytest tests
 
 # Production server
 gunicorn -c gunicorn.conf.py app:app
@@ -69,8 +69,8 @@ Client-side overtime rules live in `static/overtime-rules.js` as a fallback (use
 
 ### Data Flow
 
-1. User edits a time block → `planner-app.js` POSTs to `/simulate` → `analyzer.py` returns OT calculation → earnings summary updates.
-2. Calendar iCal: user pastes a public iCal URL (with an opt-in auto-sync toggle) → `/gcal/ics-pull` fetches + parses → matching events merged into local state.
+1. User edits a time block → `planner-app.js` computes OT in the browser (`applyDailyOvertime`) → earnings summary updates. `/simulate` runs the Python version of the rules and is not called by the UI, so keep the two in step.
+2. Calendar iCal: user pastes a public iCal URL (with an opt-in auto-sync toggle) → `/gcal/ics-pull` fetches + parses → matching events merged into local state by `applyGcalEvents`. Blocks the user has not edited follow the calendar when a rehearsal moves or is canceled; edited blocks are never overwritten.
 3. State is auto-saved to `localStorage`; exportable as `.abt-planner.json`.
 
 ### Templates
