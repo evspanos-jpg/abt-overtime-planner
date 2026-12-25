@@ -267,7 +267,7 @@ function roundToMinute(hours){
 }
 
 // Calendar identity carried with a synced block: the event id, plus what the
-// feed said at the last sync ("<feed>#<date|start|dur|title|details>").
+// feed said at the last sync ("#<date|start|dur|title|details>").
 function gcalMeta(block){
     return {
         ...(block?.gcalId && {gcalId:block.gcalId}),
@@ -4451,7 +4451,7 @@ function gcalIcsAutoSyncEnabled(){
 
 function _gcalSetIcsControlsDisabled(){
     let hasUrl = gcalIcsHasUrl()
-    ;["gcalIcsPullButton","gcalIcsPullMonthButton","gcalIcsPullAllButton"].forEach(id=>{
+    ;["gcalIcsPullButton","gcalIcsPullMonthButton","gcalIcsPullAllButton","removeOtherEventsButton"].forEach(id=>{
         let btn = document.getElementById(id)
         if(btn) btn.disabled = !hasUrl
     })
@@ -4544,7 +4544,7 @@ function updateGcalIcsLastSyncLabel(){
 
 async function gcalIcsPull(silent = false, range = false){
     let url = (document.getElementById("gcalIcsUrl")?.value || "").trim()
-    if(!url){ if(!silent) _gcalShowResult("Paste an iCal URL first.", true); return }
+    if(!url){ if(!silent) _gcalShowResult("Paste an iCal URL first.", true); return false }
 
     // range: false/'week' = current week, true/'month' = current month, 'all' = full calendar
     let rangeMode = range === "all" ? "all" : (range ? "month" : "week")
@@ -4581,7 +4581,7 @@ async function gcalIcsPull(silent = false, range = false){
         })
     }catch(e){
         if(!silent){ setSaveStatus("iCal fetch failed"); _gcalShowResult("Network error — could not reach server.", true) }
-        return
+        return false
     }
     if(!resp.ok){
         if(!silent){
@@ -4589,17 +4589,23 @@ async function gcalIcsPull(silent = false, range = false){
             _gcalShowResult(err.error || "Failed to fetch iCal events.", true)
             setSaveStatus("iCal sync failed")
         }
-        return
+        return false
     }
 
     let data = await resp.json()
+    if(!isRehearsalCalendar(data.calendar)){
+        // Shown even for auto-sync: a wrong link would otherwise just look idle.
+        _gcalShowResult(`Nothing synced. This link is for "${data.calendar || "an unnamed calendar"}", and the planner only syncs your ${syncPersonName()} rehearsal calendar.`, true)
+        if(!silent) setSaveStatus("iCal sync failed")
+        return false
+    }
     // Record a successful fetch so the auto-sync label and refocus throttle stay current.
     gcalIcsLastAutoSyncAt = Date.now()
     try{ localStorage.setItem(GCAL_ICS_LAST_SYNC_KEY, new Date().toISOString()) }catch(e){}
     updateGcalIcsLastSyncLabel()
 
     let result = applyGcalEvents(data.events || [],{
-        anchorDate,rangeStart,rangeEnd,feed:_gcalFeedTag(url),calendar:data.calendar || ""
+        anchorDate,rangeStart,rangeEnd
     })
     let count = (n,label)=> n+" "+label+(n === 1 ? "" : "s")
     let notes = []
@@ -4608,29 +4614,19 @@ async function gcalIcsPull(silent = false, range = false){
     if(result.removed) notes.push("Removed "+count(result.removed,"canceled rehearsal")+".")
     if(result.kept) notes.push("Kept your edits on "+count(result.kept,"rehearsal")+" that changed in the calendar — please check.")
 
-    // Say what was left out, so a missing rehearsal is never silent.
-    let skippedNote = !silent && result.skipped
-        ? ` Skipped ${count(result.skipped,"event")} without "${syncPersonName()}".`
-        : ""
-
     if(notes.length){
         if(!silent) setSaveStatus(result.added
             ? `Pulled ${count(result.added,"event")} from your calendar`
             : "Calendar changes synced")
-        _gcalShowResult(notes.join(" ") + skippedNote)
+        _gcalShowResult(notes.join(" "))
         if(result.moved || result.removed || result.kept) showAppToast(notes.join(" "))
     }else if(!silent){
         setSaveStatus("iCal sync — no new events found")
-        _gcalShowResult((rangeMode === "all"
+        _gcalShowResult(rangeMode === "all"
             ? "No new matching events in your calendar."
-            : `No new matching events in this ${scopeLabel}.`) + skippedNote)
+            : `No new matching events in this ${scopeLabel}.`)
     }
-}
-
-// Short non-reversible tag for a feed, so syncing a different calendar never
-// treats the first calendar's rehearsals as canceled.
-function _gcalFeedTag(url){
-    return _gcalHash(String(url).replace(/^webcal:/i,"https:"))
+    return true
 }
 
 function _gcalHash(text){
@@ -4644,14 +4640,12 @@ function syncPersonName(){
     return String(getFormProfile().lastName || "").trim() || "Spanos"
 }
 
-// Sync takes only this person's events. A rehearsal calendar carrying their name
-// ("Spanos Rehearsal schedule") is theirs in full, because its events rarely repeat
-// the name. In any other calendar the event itself has to mention them. The extra
-// "rehears/schedule" test keeps out a personal calendar that is just their name.
-function isPersonalSyncEvent(event,calendar){
+// The one calendar the planner syncs: a rehearsal calendar carrying this person's
+// name ("Spanos Rehearsal schedule"). All of its events are theirs, though few repeat
+// the name. "rehears/schedule" rules out a personal calendar that is just their name.
+function isRehearsalCalendar(calendar){
     let name = new RegExp("(^|[^\\p{L}\\p{N}])" + escapeRegExp(syncPersonName()) + "(?![\\p{L}\\p{N}])","iu")
-    if(name.test(calendar) && /rehears|schedule/i.test(calendar)) return true
-    return name.test([event.summary,event.location,event.description].filter(Boolean).join(" "))
+    return name.test(calendar || "") && /rehears|schedule/i.test(calendar)
 }
 
 function isCanceledTitle(title){
@@ -4661,8 +4655,8 @@ function isCanceledTitle(title){
 // Bring the planner in line with the feed for [rangeStart, rangeEnd).
 // A block the user hasn't touched follows the calendar (moved or removed). A
 // block whose time, date or title was edited here is always left alone.
-function applyGcalEvents(events,{anchorDate,rangeStart,rangeEnd,feed,calendar}){
-    let result = {added:0,moved:0,removed:0,kept:0,skipped:0}
+function applyGcalEvents(events,{anchorDate,rangeStart,rangeEnd}){
+    let result = {added:0,moved:0,removed:0,kept:0}
 
     // Settle on-screen edits into monthEvents and work on that single dated copy.
     if(!selectedWeekStartKey) selectedWeekStartKey = dateKey(anchorDate)
@@ -4681,7 +4675,9 @@ function applyGcalEvents(events,{anchorDate,rangeStart,rangeEnd,feed,calendar}){
             .map(text=>String(text || "").replace(/\s+/g," ").trim())
             .join("|")
     )
-    let isUntouched = entry=> String(entry.block.gcalSync || "").replace(/^[^#]*#/,"") === fullSignatureOf(entry)
+    // Earlier versions put a calendar tag before the "#".
+    let stampOf = entry=> String(entry.block.gcalSync || "").replace(/^[^#]*#/,"")
+    let isUntouched = entry=> stampOf(entry) === fullSignatureOf(entry)
     let drop = entry=>{
         entries = entries.filter(item=>item !== entry)
         next[entry.key] = next[entry.key].filter(block=>block !== entry.block)
@@ -4697,11 +4693,6 @@ function applyGcalEvents(events,{anchorDate,rangeStart,rangeEnd,feed,calendar}){
     let liveIds = new Set(live.map(event=>event.id))
 
     for(let event of live){
-        if(!isPersonalSyncEvent(event,calendar)){
-            result.skipped++
-            continue
-        }
-
         let startDate = new Date(event.start.dateTime)
         let endDate   = new Date(event.end?.dateTime || event.start.dateTime)
         if(Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) continue
@@ -4717,23 +4708,23 @@ function applyGcalEvents(events,{anchorDate,rangeStart,rangeEnd,feed,calendar}){
             }
         }
         let signature = signatureOf(entry)
-        let stamp = feed + "#" + fullSignatureOf(entry)
-        entry.block.gcalSync = stamp
+        let stamp = fullSignatureOf(entry)
+        entry.block.gcalSync = "#" + stamp
 
         let existing = event.id && entries.find(item=>item.block.gcalId === event.id)
         if(existing){
-            if(existing.block.gcalSync === stamp) continue
+            if(stampOf(existing) === stamp) continue
             if(isUntouched(existing)){
                 drop(existing)
                 insert(entry)
                 result.moved++
             }else if(signatureOf(existing) === signature || !existing.block.gcalSync){
                 // Only the notes differ, or saved before change tracking existed.
-                existing.block.gcalSync = stamp
+                existing.block.gcalSync = "#" + stamp
                 adopted = true
             }else{
                 // Remember the new version so this is reported once, not on every sync.
-                existing.block.gcalSync = stamp
+                existing.block.gcalSync = "#" + stamp
                 adopted = true
                 result.kept++
             }
@@ -4746,7 +4737,7 @@ function applyGcalEvents(events,{anchorDate,rangeStart,rangeEnd,feed,calendar}){
         if(twin){
             if(!twin.block.gcalId || !liveIds.has(twin.block.gcalId)){
                 twin.block.gcalId = event.id
-                twin.block.gcalSync = stamp
+                twin.block.gcalSync = "#" + stamp
                 adopted = true
             }
             continue
@@ -4763,14 +4754,13 @@ function applyGcalEvents(events,{anchorDate,rangeStart,rangeEnd,feed,calendar}){
         let toKey = dateKey(rangeEnd)
         entries
             .filter(entry=>entry.key >= fromKey && entry.key < toKey &&
-                entry.block.gcalId && !liveIds.has(entry.block.gcalId) &&
-                String(entry.block.gcalSync || "").startsWith(feed + "#"))
+                entry.block.gcalId && entry.block.gcalSync && !liveIds.has(entry.block.gcalId))
             .forEach(entry=>{
                 if(isUntouched(entry)){
                     drop(entry)
                     result.removed++
-                }else if(!entry.block.gcalSync.endsWith("#gone")){
-                    entry.block.gcalSync = feed + "#gone"
+                }else if(stampOf(entry) !== "gone"){
+                    entry.block.gcalSync = "#gone"
                     adopted = true
                     result.kept++
                 }
@@ -4788,6 +4778,49 @@ function applyGcalEvents(events,{anchorDate,rangeStart,rangeEnd,feed,calendar}){
         savePlannerState()
     }
     return result
+}
+
+// Clear out everything that did not come from the rehearsal calendar: events synced
+// from another calendar, imported from a file or added by hand. Runs a full sync first,
+// so every rehearsal that is in the calendar has been recognized and is safe.
+async function removeOtherEvents(){
+    if(!await gcalIcsPull(false,"all")) return
+
+    let titleOf = block=> normalizePlannerBlockTitle(block.title)
+    let others = []
+    let corrections = 0
+    let next = {}
+    Object.entries(monthEvents).sort().forEach(([key,blocks])=>{
+        let rehearsals = new Set(blocks.filter(block=>block.gcalId).map(titleOf))
+        let kept = blocks.filter(block=>{
+            if(block.gcalId) return true
+            // Same ballet, same day, different time: probably the user's own correction.
+            if(rehearsals.has(titleOf(block))){ corrections++; return true }
+            others.push(key+"  "+(block.title || "Block"))
+            return false
+        })
+        if(kept.length) next[key] = kept
+    })
+
+    let correctionNote = corrections
+        ? ` Kept ${corrections} that share a day and title with a rehearsal — please check for doubles.`
+        : ""
+    if(!others.length){
+        _gcalShowResult("No other events to remove." + correctionNote)
+        return
+    }
+
+    let preview = others.slice(0,12).join("\n") + (others.length > 12 ? `\n…and ${others.length - 12} more` : "")
+    if(!confirm(`Remove ${others.length} event${others.length === 1 ? "" : "s"} that ${others.length === 1 ? "is" : "are"} not in your rehearsal calendar? This includes any you added by hand.\n\n${preview}`)) return
+
+    pushUndoState()
+    monthEvents = next
+    weekData = buildWeekDataFromMonthEntries(parseDateKey(selectedWeekStartKey),monthEvents)
+    buildTimeline()
+    renderWeek()
+    if(plannerView === "month") renderMonthView()
+    savePlannerState()
+    _gcalShowResult(`Removed ${others.length} other event${others.length === 1 ? "" : "s"}. Use Undo to bring them back.` + correctionNote)
 }
 
 async function gcalIcsPullAll(){

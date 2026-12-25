@@ -642,7 +642,7 @@
 
                 <section class="settings-card settings-card-wide" id="settingsGcalSection">
                     <h4>Calendar Sync</h4>
-                    <p class="settings-card-subtitle">Set up Google, Outlook, or iCloud here once — then use Sync from the menu. Sync adds everything in your own rehearsal calendar (one named like <strong>Spanos Rehearsal schedule</strong>), and only events that mention Spanos from any other calendar.</p>
+                    <p class="settings-card-subtitle">Paste the link for <strong>Spanos Rehearsal schedule</strong> once, then use Sync from the menu. No other calendar is synced. <strong>Remove other events</strong> clears anything in the planner that is not in that calendar.</p>
 
                     <div class="gcal-ics-section">
                         <label class="settings-field">
@@ -655,6 +655,7 @@
                             <button type="button" class="primary" id="gcalIcsPullButton" onclick="gcalIcsPull()" disabled>Sync week</button>
                             <button type="button" id="gcalIcsPullMonthButton" onclick="gcalIcsPullMonth()" disabled>Sync month</button>
                             <button type="button" id="gcalIcsPullAllButton" onclick="gcalIcsPullAll()" disabled>Sync full calendar</button>
+                            <button type="button" id="removeOtherEventsButton" onclick="removeOtherEvents()" disabled>Remove other events</button>
                         </div>
                         <label class="settings-toggle">
                             <input type="checkbox" id="gcalIcsAutoSyncInput" onchange="gcalToggleIcsAutoSync(this.checked)" disabled>
@@ -796,7 +797,7 @@
 
 </div>
 
-<script src="static/planner-app.js?v=6f6ce74c24"></script>
+<script src="static/planner-app.js?v=411948a637"></script>
 
 </body>
 </html>

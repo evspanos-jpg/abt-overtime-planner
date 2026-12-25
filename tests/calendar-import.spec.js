@@ -559,7 +559,7 @@ test("phone layout nav bar, agenda sheet, and period navigation work on Pixel vi
   expect(monthActive.viewLabel.length).toBeGreaterThan(0);
 });
 
-test("iCal URL pull imports ABT events, filters non-ABT, and deduplicates on re-sync", async ({ page }) => {
+test("iCal URL pull imports events and deduplicates on re-sync", async ({ page }) => {
   const ICS_EVENTS = [
     {
       id: "abt-uid-1@google.com",
@@ -567,20 +567,13 @@ test("iCal URL pull imports ABT events, filters non-ABT, and deduplicates on re-
       location: "", description: "Pianist: Spanos",
       start: { dateTime: "2026-06-15T09:00:00", timeZone: "" },
       end:   { dateTime: "2026-06-15T11:00:00", timeZone: "" }
-    },
-    {
-      id: "other-uid-1@google.com",
-      summary: "Doctor Appointment",
-      location: "", description: "",
-      start: { dateTime: "2026-06-15T14:00:00", timeZone: "" },
-      end:   { dateTime: "2026-06-15T15:00:00", timeZone: "" }
     }
   ];
 
   // Intercept the server endpoint before navigation so it catches the auto-sync too
   await page.route("**/gcal/ics-pull**", route => route.fulfill({
     contentType: "application/json",
-    body: JSON.stringify({ events: ICS_EVENTS })
+    body: JSON.stringify({ calendar: "Spanos Rehearsal schedule", events: ICS_EVENTS })
   }));
 
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -609,10 +602,6 @@ test("iCal URL pull imports ABT events, filters non-ABT, and deduplicates on re-
   expect(abtBlock.title).toBe("ABT Rehearsal");
   expect(abtBlock.start).toBe(9);
   expect(abtBlock.dur).toBe(2);
-
-  // Non-ABT event filtered out
-  const nonAbtBlock = afterFirstPull.monBlocks.find(b => b.gcalId === "other-uid-1@google.com");
-  expect(nonAbtBlock).toBeUndefined();
 
   // Status message reflects the import
   expect(afterFirstPull.statusText).toMatch(/1 event/);
